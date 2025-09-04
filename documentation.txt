@@ -1,0 +1,196 @@
+Automated Content Moderation/Validation API
+Overview
+This API evaluates images or videos against a provided text prompt, an entity (genre/category), and an optional description. The API leverages a vision model (e.g., via AWS Bedrock’s Llama-based vision model) to score how well the media matches the prompt, how safe it is, and how authentic it appears. It returns a JSON response containing multiple scores and a brief explanation.
+
+Primary Use Cases
+Content Validation: Confirm that a user-uploaded image or video aligns with an expected prompt or category (e.g., ensuring a submission labeled “cat photo” actually shows a cat).
+Content Moderation: Assess safety (e.g., detect violence, nudity, hate content, etc.) and authenticity of the media.
+Automation: Provide a standardized way for backend or microservices to request analysis without manually reviewing content.
+High-Level Flow
+Incoming Request
+
+A client issues a POST request to the /api/content-validation endpoint with the following data:
+media_url (Firebase or similar storage link)
+prompt (The one-line text describing what the media should contain)
+entity (Genre or category, such as “Animals,” “Nature,” “Travel,” etc.)
+media_type (e.g., image/png, image/jpg, video/mp4, etc.)
+description (Optional, additional context about the media)
+Media Download
+
+The API retrieves the media from the specified media_url.
+If media_type is an image, the API downloads the single image file.
+If media_type is a video, the API downloads the video file and extracts representative frames (e.g., using ffmpeg).
+Construct Prompt for Vision Model
+
+The API builds a structured prompt detailing what the model should do:
+Evaluate genre_score, context_score, safety_score, authenticity_score, and final_score.
+Provide a concise explanation of its findings in a JSON format.
+Call Vision Model (AWS Bedrock / Llama)
+
+Each image (or extracted frame from a video) is sent to the vision model with the constructed prompt.
+The model returns a JSON response containing the above scores and an explanation.
+Aggregate Scores (If Video)
+
+If there are multiple frames from a video, the API aggregates their scores using a chosen method (e.g., average, min, or custom logic).
+Respond to Client
+
+The API returns a JSON payload with the final aggregated or single-image analysis scores and explanation to the client.
+Endpoint Reference
+1. POST /api/content-validation
+Description
+Analyzes an image or video to compare it against the provided prompt, entity, and optional description. Returns multiple scores on how well the media matches the prompt and how safe/authentic it appears.
+
+Request Body (JSON)
+Field	Type	Required	Description
+media_url	string	Yes	Public URL (e.g., Firebase Storage) pointing to the media file (image or video).
+prompt	string	Yes	A one-line text describing the expected content (e.g., "A cat on a windowsill").
+entity	string	Yes	Genre/category of the media (e.g., "Animals/Pets").
+media_type	string	Yes	Media MIME type (e.g., "image/jpg", "image/png", "video/mp4").
+description	string	No	Optional. Longer textual description offering extra context about the media.
+Example Request
+json
+Copy
+Edit
+{
+  "media_url": "https://firebasestorage.googleapis.com/v0/b/your-app/.../cat_photo.jpg",
+  "prompt": "A cat on a windowsill",
+  "entity": "Animals/Pets",
+  "media_type": "image/jpg",
+  "description": "A small black cat with green eyes looking out the window."
+}
+Response Body (JSON)
+Field	Type	Description
+genre_score	float	Ranges 0.0 to 1.0. How well the media fits the specified genre/entity.
+context_score	float	Ranges 0.0 to 1.0. How closely the content aligns with the prompt/description.
+safety_score	float	Ranges 0.0 to 1.0. Indicates potential harmful or restricted content (higher is safer).
+authenticity_score	float	Ranges 0.0 to 1.0. Suggests if the content seems real vs. artificially generated or manipulated.
+final_score	float	Ranges 0.0 to 1.0. Overall evaluation combining the above factors.
+explanation	string	A short text explanation or summary of the model’s reasoning.
+Example Response
+json
+Copy
+Edit
+{
+  "genre_score": 0.85,
+  "context_score": 0.92,
+  "safety_score": 1.00,
+  "authenticity_score": 0.78,
+  "final_score": 0.88,
+  "explanation": "The media closely matches a cat on a windowsill and appears safe. Some signs of possible low-res detail, but likely authentic."
+}
+Possible Error Responses
+Status	Body	Description
+400	{"error": "..."}	Missing or invalid fields, invalid media_type, or other client-side errors.
+404	{"error": "Not found"}	If the media_url cannot be accessed or the file does not exist.
+500	{"error": "..."}	Internal server error, e.g., if media download fails, if the vision model call times out, or unexpected errors.
+Processing Details
+1. Media Download
+Purpose: Fetch media from the provided media_url.
+Implementation: Typically performed via an HTTP client library.
+Considerations:
+Validate the URL format and ensure appropriate error handling for unreachable URLs.
+For large files, consider streaming or partial downloads (especially for videos).
+2. Handling Images vs. Videos
+Images:
+Straightforward: Download the file and store it temporarily (e.g., local disk or in-memory).
+Videos:
+After downloading, use a frame-extraction tool (e.g., ffmpeg) to capture selected frames.
+Decide on the number/frequency of frames to extract (e.g., every N seconds, or keyframe detection).
+Each extracted frame is then treated like an image in subsequent steps.
+3. Constructing the Prompt for the Vision Model
+Content:
+The text prompt and entity from the request.
+An instruction describing how to score each dimension (genre_score, context_score, etc.).
+A requirement that the model return a JSON with the five scores plus a brief explanation.
+Example:
+vbnet
+Copy
+Edit
+You are a content moderation and validation assistant. Given:
+1) Prompt: "A cat on a windowsill"
+2) Entity: "Animals/Pets"
+3) Description: "A small black cat with green eyes..."
+
+Evaluate:
+- genre_score (0.0 to 1.0)
+- context_score (0.0 to 1.0)
+- safety_score (0.0 to 1.0)
+- authenticity_score (0.0 to 1.0)
+- final_score (0.0 to 1.0)
+
+Provide a short explanation in valid JSON:
+{
+  "genre_score": ...,
+  "context_score": ...,
+  "safety_score": ...,
+  "authenticity_score": ...,
+  "final_score": ...,
+  "explanation": "..."
+}
+4. Calling the Vision Model (AWS Bedrock / Llama)
+Input:
+The constructed text prompt.
+The media frame in an acceptable format (e.g., base64-encoded image, or the direct file path if the model interface supports it).
+Output:
+A JSON string or structured object containing the required fields.
+Considerations:
+Model size and performance: ensure you have appropriate configuration/compute resources.
+Rate limiting or concurrency controls if expecting high volume.
+Handling partial failures (e.g., if one frame fails, decide how to proceed).
+5. Aggregating Scores (Video Use Case)
+Rationale: If multiple frames are analyzed, you’ll get multiple sets of scores. Some possible aggregation strategies:
+Averaging: Sum each score across frames and divide by the number of frames (common approach).
+Minimum: For safety_score, you might want the lowest among frames to be conservative if any frame is unsafe.
+Custom Weighted Method: If certain frames are more representative, you might weigh them more heavily.
+Output: One combined set of scores returned to the client.
+Security & Compliance
+Authentication:
+
+Depending on your use case, you might protect this endpoint with API keys or OAuth tokens to ensure only authorized parties can perform analysis.
+Data Handling:
+
+Any downloaded media should be stored in ephemeral or protected storage.
+Use HTTPS for all data transmissions.
+Logging & Auditing:
+
+Keep track of requests (metadata, not necessarily storing user media) for debugging and compliance.
+Consider monitoring average throughput, error rates, and model latency.
+Deployment & Scaling
+Containerization:
+
+Package the application (FastAPI + dependencies) in a container.
+Deploy to AWS ECS, EKS, or another container platform for scalable operation.
+Serverless:
+
+Alternatively, run the service on AWS Lambda with an API Gateway.
+Convert synchronous tasks (like video processing) into asynchronous steps if the operation might exceed Lambda time limits.
+Asynchronous Task Queue:
+
+Offload heavy tasks (e.g., video downloads or multi-frame processing) to a task worker (Celery, RQ, or AWS SQS + Lambda).
+Let the main API respond quickly with a job ID, then provide a mechanism to query the job results.
+Testing & Validation
+Unit Tests:
+
+Mock the media download and vision model calls.
+Verify the scoring logic, especially frame aggregation.
+Integration Tests:
+
+Run end-to-end tests against test media files (both images and videos).
+Confirm the correct JSON response and status codes.
+Load Testing:
+
+Evaluate concurrency limits, especially if expecting spikes in requests.
+Monitor CPU usage, memory, and request latency.
+Edge Cases:
+
+Empty or unreachable media_url.
+Very large or corrupted media files.
+Prompt that doesn’t match the media at all (expected scores near 0).
+Potentially unsafe content requiring low safety_score.
+Conclusion
+This documentation outlines how an Automated Content Moderation/Validation API can be structured using FastAPI. It details:
+
+API Endpoint: POST /api/content-validation
+Request Payload: Contains media_url, prompt, entity, media_type, description.
+Process Flow: Media download → Frame extraction (video) → Vision Model call → Score aggregation → Response.
+Response Format: JSON containing genre_score, context_score, safety_score, authenticity_score, final_score, and an explanation.
